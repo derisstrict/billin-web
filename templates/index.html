@@ -127,14 +127,14 @@
     <div id="portionsModal" class="hidden fixed inset-0 z-40 bg-black/40 flex items-end md:items-center justify-center">
         <div class="bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-md p-5 max-h-[85vh] overflow-y-auto">
             <div class="flex items-center">
-                <p class="font-semibold">Atur porsi</p>
+                <p id="portionsTitle" class="font-semibold">Atur porsi</p>
                 <button id="portionsClose" class="ml-auto flex items-center justify-center cursor-pointer">
                     <span class="material-symbols-outlined text-tgray">close</span>
                 </button>
             </div>
             <p id="portionsSubtitle" class="text-xs text-tgray mt-1"></p>
             <div id="portionsRows" class="flex flex-col gap-3 mt-4"></div>
-            <div class="flex items-center mt-4">
+            <div class="flex items-center pt-2 border-t-1 border-tgray mt-4">
                 <p id="portionsTotal" class="text-xs"></p>
                 <div class="ml-auto border-1 border-border rounded-xl py-1 px-3">
                     <button id="portionsReset" class="text-xs text-accent cursor-pointer">Bagi rata</button>
@@ -732,9 +732,11 @@
             0
         );
 
+        document.getElementById('portionsTitle').textContent =
+           qtyLabel(item.qty) + 'x ' + (item.name || 'Item tanpa nama');
+
         document.getElementById('portionsSubtitle').textContent =
-            (item.name || 'Item tanpa nama') + ' • ' +
-            qtyLabel(item.qty) + ' unit';
+            'Atur porsi untuk masing-masing orang';
 
         portionsRows.innerHTML = assignees.map(member => {
             const color = colorFor(member);

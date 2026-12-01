@@ -438,6 +438,10 @@
     border-style: var(--tw-border-style);
     border-width: 2px;
   }
+  .border-t-1 {
+    border-top-style: var(--tw-border-style);
+    border-top-width: 1px;
+  }
   .border-\[\#A800B7\] {
     border-color: #A800B7;
   }
@@ -449,6 +453,9 @@
   }
   .border-stone-200 {
     border-color: var(--color-stone-200);
+  }
+  .border-tgray {
+    border-color: var(--color-tgray);
   }
   .border-white {
     border-color: var(--color-white);
@@ -552,6 +559,9 @@
   }
   .py-16 {
     padding-block: calc(var(--spacing) * 16);
+  }
+  .pt-2 {
+    padding-top: calc(var(--spacing) * 2);
   }
   .pb-10 {
     padding-bottom: calc(var(--spacing) * 10);
