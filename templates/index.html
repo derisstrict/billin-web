@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=store,edit_square,percent_discount,content_copy,person,workspaces,groups,receipt_long,save,download"/>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=store,edit_square,percent_discount,content_copy,person,workspaces,groups,receipt_long,save,download,tune,close"/>
     <link rel="stylesheet" href="{{url_for('static', filename='css/output.css')}}">
 </head>
 <body class="bg-gray-100">
@@ -124,6 +124,26 @@
         </div>
     </div>
 
+    <div id="portionsModal" class="hidden fixed inset-0 z-40 bg-black/40 flex items-end md:items-center justify-center">
+        <div class="bg-white rounded-t-2xl md:rounded-2xl w-full md:max-w-md p-5 max-h-[85vh] overflow-y-auto">
+            <div class="flex items-center">
+                <p class="font-semibold">Atur porsi</p>
+                <button id="portionsClose" class="ml-auto flex items-center justify-center cursor-pointer">
+                    <span class="material-symbols-outlined text-tgray">close</span>
+                </button>
+            </div>
+            <p id="portionsSubtitle" class="text-xs text-tgray mt-1"></p>
+            <div id="portionsRows" class="flex flex-col gap-3 mt-4"></div>
+            <div class="flex items-center mt-4">
+                <p id="portionsTotal" class="text-xs"></p>
+                <div class="ml-auto border-1 border-border rounded-xl py-1 px-3">
+                    <button id="portionsReset" class="text-xs text-accent cursor-pointer">Bagi rata</button>
+                </div>
+            </div>
+            <button id="portionsSave" class="w-full bg-accent text-white text-sm font-medium rounded-xl py-2 mt-3 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Simpan porsi</button>
+        </div>
+    </div>
+
     <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-sm rounded-lg px-4 py-2 z-50"></div>
 </body>
 <script>
@@ -152,6 +172,11 @@
     const friendsList = document.getElementById('friendsList');
     const connectionStatus = document.getElementById('connectionStatus');
     const toast = document.getElementById('toast');
+    const portionsModal = document.getElementById('portionsModal');
+    const portionsRows = document.getElementById('portionsRows');
+
+    let portionsIndex = null;
+    let portionValues = {};
 
     function rupiah(value) {
         return 'Rp.' + Math.round(Number(value) || 0).toLocaleString('id-ID');
@@ -192,6 +217,50 @@
         return ids.map(memberById).filter(Boolean);
     }
 
+    function activePortionsFor(index) {
+        const stored = group?.portions?.[String(index)] || {};
+        const ids = group?.assignments?.[String(index)] || [];
+        const active = {};
+        for (const id of ids) {
+            const units = Number(stored[id]);
+            if (Number.isFinite(units) && units > 0) {
+                active[id] = units;
+            }
+        }
+        return active;
+    }
+
+    function unitsFor(index, id) {
+        const ids = group?.assignments?.[String(index)] || [];
+        if (!ids.includes(id)) {
+            return 0;
+        }
+
+        const active = activePortionsFor(index);
+        if (Object.keys(active).length > 0) {
+            return active[id] || 0;
+        }
+
+        const qty = Number(group?.receipt?.items?.[index]?.qty) || 0;
+        return ids.length > 0 ? qty / ids.length : 0;
+    }
+
+    function totalUnitsFor(index) {
+        const active = activePortionsFor(index);
+        const ids = Object.keys(active);
+        if (ids.length > 0) {
+            return ids.reduce((total, id) => total + active[id], 0);
+        }
+        return Number(group?.receipt?.items?.[index]?.qty) || 0;
+    }
+
+    function formatUnits(value) {
+        const number = Number(value) || 0;
+        return Number.isInteger(number)
+            ? String(number)
+            : String(Math.round(number * 100) / 100);
+    }
+
     function isAssignedToMe(index) {
         return (group?.assignments?.[String(index)] || []).includes(memberId);
     }
@@ -214,10 +283,24 @@
 
         items.forEach((item, index) => {
             const ids = group?.assignments?.[String(index)] || [];
-            if (ids.includes(id) && ids.length > 0) {
-                subtotal += (Number(item.total) || 0) / ids.length;
-                itemCount += 1;
+            if (!ids.includes(id) || ids.length === 0) {
+                return;
             }
+
+            const active = activePortionsFor(index);
+            const totalUnits = Object.keys(active).length > 0
+                ? Object.values(active).reduce((total, units) => total + units, 0)
+                : 0;
+
+            if (totalUnits > 0) {
+                const units = active[id] || 0;
+                if (units > 0) {
+                    subtotal += (Number(item.total) || 0) * units / totalUnits;
+                }
+            } else {
+                subtotal += (Number(item.total) || 0) / ids.length;
+            }
+            itemCount += 1;
         });
 
         const allItemsSubtotal = items.reduce(
@@ -233,13 +316,15 @@
         return { subtotal, tax, service, discount, total, itemCount };
     }
 
-    function memberChip(member, showYou) {
+    function memberChip(member, showYou, units = null) {
         const color = colorFor(member);
         const you = showYou && member.id === memberId ? ' (Kamu)' : '';
+        const unitLabel = units === null ? `<span class="material-symbols-outlined text-lg" style="color: ${color}">person</span>` : `
+            <p class="text-xs font-semibold" style="color: ${color}">&times;${formatUnits(units)}</p>`;
         return `
             <div class="flex items-center border-1 w-fit rounded-2xl px-2 py-1 bg-white" style="border-color: ${color}4D">
                 <div class="flex items-center p-1 rounded-full" style="background-color: ${color}1A">
-                    <span class="material-symbols-outlined text-lg" style="color: ${color}">person</span>
+                    ${unitLabel}
                 </div>
                 <p class="ml-2 text-xs" style="color: ${color}">${esc(member.name)}${you}</p>
             </div>
@@ -304,7 +389,14 @@
             const headerIcon = shared ? 'workspaces' : 'groups';
             const headerLabel = shared ? 'Berbagi' : 'Masing-masing';
             const borderColor = assigned ? '#2196F3' : '#EAEAEA';
-            const perPerson = showHeader ? (Number(item.total) || 0) / count : 0;
+            const customPortions = Object.keys(activePortionsFor(index)).length > 0;
+            const totalUnits = totalUnitsFor(index);
+            const canEditPortions = count >= 2 && qty > count;
+            const priceLabel = count <= 0
+                ? ''
+                : customPortions
+                    ? rupiah((Number(item.total) || 0) / totalUnits) + '/unit'
+                    : rupiah((Number(item.total) || 0) / count) + '/orang';
 
             return `
                 <div class="flex flex-col bg-white p-4 rounded-2xl gap-2 border-2 w-full cursor-pointer" style="border-color: ${borderColor}" data-item-index="${index}">
@@ -324,10 +416,22 @@
                         <div class="border-1 border-border"></div>
                         <div class="flex items-center">
                             <div class="flex flex-wrap gap-x-4 gap-y-2 mt-1">
-                                ${assignees.map(member => memberChip(member, true)).join('')}
+                                ${assignees.map(member => memberChip(
+                                    member,
+                                    true,
+                                    shared ? unitsFor(index, member.id) : null
+                                )).join('')}
                             </div>
-                            ${showHeader ? `<p class="text-xs text-tgray ml-auto">${rupiah(perPerson)}/orang</p>` : ''}
+                            ${showHeader ? `<p class="text-xs text-tgray ml-auto">${priceLabel}</p>` : ''}
                         </div>
+                        ${canEditPortions ? `
+                            <div class="flex justify-end">
+                                <button class="flex items-center gap-1 text-xs text-accent cursor-pointer" data-portions-index="${index}">
+                                    <span class="material-symbols-outlined text-base">tune</span>
+                                    Atur porsi
+                                </button>
+                            </div>
+                        ` : ''}
                     ` : ''}
                 </div>
             `;
@@ -336,6 +440,13 @@
         itemsList.querySelectorAll('[data-item-index]').forEach(element => {
             element.addEventListener('click', () => {
                 toggleAssignment(Number(element.dataset.itemIndex));
+            });
+        });
+
+        itemsList.querySelectorAll('[data-portions-index]').forEach(element => {
+            element.addEventListener('click', event => {
+                event.stopPropagation();
+                openPortions(Number(element.dataset.portionsIndex));
             });
         });
     }
@@ -424,7 +535,11 @@
 
         const previous = group;
         const next = JSON.parse(JSON.stringify(group));
+        const previousAssignments = JSON.parse(
+            JSON.stringify(group.assignments || {})
+        );
         next.assignments = next.assignments || {};
+        next.portions = next.portions || {};
 
         for (const key of Object.keys(next.assignments)) {
             next.assignments[key] = next.assignments[key].filter(id => id !== memberId);
@@ -437,6 +552,22 @@
             next.assignments[key] = next.assignments[key] || [];
             if (!next.assignments[key].includes(memberId)) {
                 next.assignments[key].push(memberId);
+            }
+        }
+
+        // Custom portions only make sense for the member set they were
+        // entered for, so reset the split whenever an item's members change.
+        const touched = new Set([
+            ...Object.keys(previousAssignments),
+            ...Object.keys(next.assignments)
+        ]);
+        for (const key of touched) {
+            const before = previousAssignments[key] || [];
+            const after = next.assignments[key] || [];
+            const changed = before.length !== after.length ||
+                before.some(id => !after.includes(id));
+            if (changed) {
+                delete next.portions[key];
             }
         }
 
@@ -472,6 +603,253 @@
             renderAll();
         }
     }
+
+    function equalPortionsFor(index) {
+        const item = group.receipt.items[index];
+        const assignees = assignmentsFor(index);
+        if (assignees.length === 0) {
+            return {};
+        }
+
+        const qty = Number(item.qty) || 0;
+        const each = Math.floor(qty / assignees.length * 100) / 100;
+        const values = {};
+        let running = 0;
+        assignees.forEach((member, position) => {
+            const value = position === assignees.length - 1
+                ? qty - running
+                : each;
+            running += value;
+            values[member.id] = value;
+        });
+        return values;
+    }
+
+    function openPortions(index) {
+        if (!group || saving) {
+            return;
+        }
+
+        const item = group.receipt?.items?.[index];
+        const assignees = assignmentsFor(index);
+        if (!item || assignees.length < 2) {
+            return;
+        }
+
+        portionsIndex = index;
+        portionValues = {};
+        for (const member of assignees) {
+            portionValues[member.id] = formatUnits(unitsFor(index, member.id));
+        }
+
+        const qty = Number(item.qty) || 0;
+        const total = Object.values(portionValues).reduce(
+            (sum, value) => sum + (Number(value) || 0),
+            0
+        );
+        if (Math.abs(total - qty) > 0.01) {
+            const equal = equalPortionsFor(index);
+            portionValues = {};
+            for (const [id, value] of Object.entries(equal)) {
+                portionValues[id] = formatUnits(value);
+            }
+        }
+
+        renderPortions();
+        portionsModal.classList.remove('hidden');
+    }
+
+    function closePortions() {
+        portionsModal.classList.add('hidden');
+        portionsIndex = null;
+        portionValues = {};
+    }
+
+    function parsedPortions() {
+        const parsed = {};
+        for (const [id, raw] of Object.entries(portionValues)) {
+            const value = parseFloat(String(raw).replace(',', '.'));
+            parsed[id] = Number.isFinite(value) ? value : 0;
+        }
+        return parsed;
+    }
+
+    function portionsState() {
+        const parsed = parsedPortions();
+        const values = Object.values(parsed);
+        const total = values.reduce((sum, value) => sum + (value > 0 ? value : 0), 0);
+        const item = portionsIndex === null
+            ? null
+            : group.receipt.items[portionsIndex];
+        const qty = Number(item?.qty) || 0;
+
+        return {
+            parsed,
+            total,
+            qty,
+            allPositive: values.length > 0 && values.every(value => value > 0),
+            matches: Math.abs(total - qty) <= 0.01
+        };
+    }
+
+    function updatePortionsSummary() {
+        if (portionsIndex === null) {
+            return;
+        }
+
+        const { parsed, total, qty, allPositive, matches } = portionsState();
+        const totalElement = document.getElementById('portionsTotal');
+        totalElement.textContent =
+            'Total ' + formatUnits(total) + ' / ' + formatUnits(qty) + ' unit';
+        totalElement.className = 'text-xs ' + (matches ? 'text-tgray' : 'text-red-500');
+
+        const item = group.receipt.items[portionsIndex];
+        for (const [id, value] of Object.entries(parsed)) {
+            const shareElement = portionsRows.querySelector(
+                '[data-portion-share="' + id + '"]'
+            );
+            if (shareElement) {
+                shareElement.textContent = rupiah(
+                    total > 0 ? (Number(item.total) || 0) * value / total : 0
+                );
+            }
+        }
+
+        document.getElementById('portionsSave').disabled =
+            !(allPositive && matches);
+    }
+
+    function renderPortions() {
+        if (portionsIndex === null) {
+            return;
+        }
+
+        const item = group.receipt.items[portionsIndex];
+        const assignees = assignmentsFor(portionsIndex);
+        const { parsed } = portionsState();
+        const total = Object.values(parsed).reduce(
+            (sum, units) => sum + units,
+            0
+        );
+
+        document.getElementById('portionsSubtitle').textContent =
+            (item.name || 'Item tanpa nama') + ' • ' +
+            qtyLabel(item.qty) + ' unit';
+
+        portionsRows.innerHTML = assignees.map(member => {
+            const color = colorFor(member);
+            const value = parsed[member.id] || 0;
+            const share = rupiah(
+                total > 0 ? (Number(item.total) || 0) * value / total : 0
+            );
+
+            return `
+                <div class="flex items-center gap-2">
+                    <div class="flex items-center p-1 rounded-full" style="background-color: ${color}1A">
+                        <span class="material-symbols-outlined text-base" style="color: ${color}">person</span>
+                    </div>
+                    <div class="flex flex-col flex-1">
+                        <p class="text-xs" style="color: ${color}">${esc(member.name)}</p>
+                        <p class="text-xs text-tgray" data-portion-share="${member.id}">${share}</p>
+                    </div>
+                    <input
+                        class="w-15 border-1 rounded-lg px-2 py-1 text-center text-sm"
+                        style="border-color: ${color}40"
+                        type="text"
+                        inputmode="decimal"
+                        data-portion-member="${member.id}"
+                        value="${esc(portionValues[member.id])}"
+                    >
+                    <p class="text-sm" style="color: ${color}">unit</p>
+                </div>
+            `;
+        }).join('');
+
+        portionsRows.querySelectorAll('[data-portion-member]').forEach(input => {
+            input.addEventListener('input', event => {
+                portionValues[event.target.dataset.portionMember] = event.target.value;
+                updatePortionsSummary();
+            });
+        });
+
+        updatePortionsSummary();
+    }
+
+    function resetPortionsEqually() {
+        if (portionsIndex === null) {
+            return;
+        }
+
+        const equal = equalPortionsFor(portionsIndex);
+        portionValues = {};
+        for (const [id, value] of Object.entries(equal)) {
+            portionValues[id] = formatUnits(value);
+        }
+        renderPortions();
+    }
+
+    async function savePortions() {
+        if (portionsIndex === null || !group || saving) {
+            return;
+        }
+
+        const index = portionsIndex;
+        const { parsed, qty, total, allPositive, matches } = portionsState();
+        if (!allPositive || !matches) {
+            return;
+        }
+
+        const previous = group;
+        const next = JSON.parse(JSON.stringify(group));
+        next.portions = next.portions || {};
+        next.assignments = next.assignments || {};
+        next.portions[String(index)] = {};
+        for (const [id, value] of Object.entries(parsed)) {
+            next.portions[String(index)][id] = value;
+        }
+        next.assignments[String(index)] = Object.keys(parsed);
+
+        group = next;
+        saving = true;
+        closePortions();
+        renderAll();
+
+        try {
+            const response = await fetch(
+                '/api/groups/' + encodeURIComponent(TOKEN) +
+                '/items/' + index + '/portions',
+                {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ portions: parsed })
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error(await errorMessage(response, 'Gagal menyimpan porsi.'));
+            }
+
+            const data = await response.json();
+            group = data.group;
+            lastRevision = group.revision;
+            showToast('Porsi disimpan (' + formatUnits(total) + '/' + formatUnits(qty) + ' unit).');
+        } catch (error) {
+            group = previous;
+            showToast(error.message || 'Gagal menyimpan porsi.');
+        } finally {
+            saving = false;
+            renderAll();
+        }
+    }
+
+    document.getElementById('portionsClose').addEventListener('click', closePortions);
+    document.getElementById('portionsReset').addEventListener('click', resetPortionsEqually);
+    document.getElementById('portionsSave').addEventListener('click', savePortions);
+    portionsModal.addEventListener('click', event => {
+        if (event.target === portionsModal) {
+            closePortions();
+        }
+    });
 
     async function loadGroup() {
         if (saving) {

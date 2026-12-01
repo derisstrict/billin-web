@@ -123,6 +123,7 @@ def _mutate_group(token: str, mutator):
             return None
 
         data = json.loads(row["data"])
+        _prune_portions(data)
         result = mutator(data)
         revision = int(row["revision"]) + 1
         data["revision"] = revision
@@ -180,6 +181,7 @@ def _join_url(token: str) -> str:
 
 def _group_payload(data: dict) -> dict:
     group = json.loads(json.dumps(data, ensure_ascii=False))
+    _prune_portions(group)
     group["join_url"] = _join_url(data["token"])
     return group
 
@@ -206,6 +208,42 @@ def _to_int(value, default=0) -> int:
         return int(round(float(value)))
     except (TypeError, ValueError):
         return default
+
+
+def _prune_portions(data: dict) -> None:
+    """Drop portion entries that no longer match members or assignments."""
+    items = data.get("receipt", {}).get("items", [])
+    members = {member.get("id") for member in data.get("members", [])}
+    assignments = data.get("assignments", {})
+    raw = data.get("portions")
+
+    if not isinstance(raw, dict):
+        data["portions"] = {}
+        return
+
+    pruned: dict[str, dict[str, float | int]] = {}
+    for key, value in raw.items():
+        try:
+            index = int(key)
+        except (TypeError, ValueError):
+            continue
+        if index < 0 or index >= len(items) or not isinstance(value, dict):
+            continue
+
+        assigned = {str(member_id) for member_id in assignments.get(str(index), [])}
+        portions = {}
+        for member_id, units in value.items():
+            member_id = str(member_id)
+            if member_id not in members or member_id not in assigned:
+                continue
+            unit_count = _to_number(units, 0)
+            if unit_count > 0:
+                portions[member_id] = unit_count
+
+        if portions:
+            pruned[str(index)] = portions
+
+    data["portions"] = pruned
 
 
 def _normalize_receipt(raw) -> dict:
@@ -362,6 +400,7 @@ def create_group():
             "receipt": receipt,
             "members": [host],
             "assignments": {},
+            "portions": {},
         }
         try:
             _insert_group(candidate)
@@ -439,7 +478,11 @@ def remove_member(token: str, member_id: str):
             raise ApiError(400, "Pembuat tagihan tidak dapat dihapus.")
 
         data["members"].remove(member)
+
+        changed_indexes = set()
         for key in list(data.get("assignments", {}).keys()):
+            if member_id in data["assignments"][key]:
+                changed_indexes.add(key)
             remaining = [
                 assigned
                 for assigned in data["assignments"][key]
@@ -449,6 +492,10 @@ def remove_member(token: str, member_id: str):
                 data["assignments"][key] = remaining
             else:
                 del data["assignments"][key]
+
+        portions = data.setdefault("portions", {})
+        for key in changed_indexes:
+            portions.pop(key, None)
 
     result = _mutate_group(token, mutate)
     if result is None:
@@ -486,6 +533,13 @@ def update_assignments(token: str, member_id: str):
                 raise ApiError(400, "Item yang dipilih tidak valid.")
 
         assignments = data.setdefault("assignments", {})
+        portions = data.setdefault("portions", {})
+        previously_selected = {
+            int(key)
+            for key, assigned in assignments.items()
+            if member_id in assigned
+        }
+
         for key in list(assignments.keys()):
             remaining = [
                 assigned
@@ -502,6 +556,66 @@ def update_assignments(token: str, member_id: str):
             assigned = assignments.setdefault(key, [])
             if member_id not in assigned:
                 assigned.append(member_id)
+
+        # Custom portions are only valid for the member set they were entered
+        # for, so reset the split whenever someone joins or leaves an item.
+        changed = previously_selected.symmetric_difference(indexes)
+        for value in changed:
+            portions.pop(str(value), None)
+
+    result = _mutate_group(token, mutate)
+    if result is None:
+        raise ApiError(404, "Tagihan tidak ditemukan.")
+
+    data, _ = result
+    return jsonify({"group": _group_payload(data)})
+
+
+@app.route("/api/groups/<token>/items/<int:index>/portions", methods=["PUT"])
+def update_portions(token: str, index: int):
+    payload = request.get_json(silent=True) or {}
+    raw_portions = payload.get("portions")
+    if not isinstance(raw_portions, dict) or not raw_portions:
+        raise ApiError(400, "Porsi tidak valid.")
+
+    def mutate(data: dict) -> None:
+        items = data.get("receipt", {}).get("items", [])
+        if index < 0 or index >= len(items):
+            raise ApiError(400, "Item tidak ditemukan.")
+
+        item = items[index]
+        qty = _to_number(item.get("qty", 1), 1)
+        if qty <= 0:
+            raise ApiError(400, "Jumlah item tidak valid.")
+
+        assigned = [
+            str(member_id)
+            for member_id in data.get("assignments", {}).get(str(index), [])
+        ]
+        if len(assigned) < 2:
+            raise ApiError(400, "Porsi hanya dapat diatur untuk item bersama.")
+
+        portions = {}
+        for member_id, units in raw_portions.items():
+            member_id = str(member_id)
+            if member_id not in assigned:
+                raise ApiError(409, "Anggota item sudah berubah. Muat ulang.")
+            unit_count = _to_number(units, 0)
+            if unit_count <= 0:
+                raise ApiError(400, "Porsi setiap anggota harus lebih dari 0.")
+            portions[member_id] = unit_count
+
+        if set(portions.keys()) != set(assigned):
+            raise ApiError(409, "Anggota item sudah berubah. Muat ulang.")
+
+        total = sum(portions.values())
+        if abs(total - qty) > 0.05:
+            raise ApiError(
+                400,
+                f"Total porsi harus {qty}, sekarang {_to_number(total)}.",
+            )
+
+        data.setdefault("portions", {})[str(index)] = portions
 
     result = _mutate_group(token, mutate)
     if result is None:
@@ -534,23 +648,39 @@ def update_receipt(token: str):
 
         old_items = data.get("receipt", {}).get("items", [])
         old_assignments = data.get("assignments", {})
+        old_portions = data.get("portions", {})
         id_to_assignees: dict[int, list[str]] = {}
+        id_to_portions: dict[int, tuple[float | int, dict[str, float | int]]] = {}
         for old_index, old_item in enumerate(old_items):
             if not isinstance(old_item, dict):
                 continue
             item_id = old_item.get("id")
+            if item_id is None:
+                continue
             assignees = old_assignments.get(str(old_index))
-            if item_id is not None and assignees:
+            if assignees:
                 id_to_assignees[item_id] = list(assignees)
+            item_portions = old_portions.get(str(old_index))
+            if item_portions:
+                qty = _to_number(old_item.get("qty", 1), 1)
+                id_to_portions[item_id] = (qty, dict(item_portions))
 
         new_assignments: dict[str, list[str]] = {}
+        new_portions: dict[str, dict[str, float | int]] = {}
         for new_index, new_item in enumerate(receipt["items"]):
-            assignees = id_to_assignees.get(new_item["id"])
+            item_id = new_item["id"]
+            assignees = id_to_assignees.get(item_id)
             if assignees:
                 new_assignments[str(new_index)] = list(assignees)
+            stored = id_to_portions.get(item_id)
+            if stored and assignees:
+                old_qty, stored_portions = stored
+                if abs(old_qty - new_item["qty"]) <= 0.001:
+                    new_portions[str(new_index)] = dict(stored_portions)
 
         data["receipt"] = receipt
         data["assignments"] = new_assignments
+        data["portions"] = new_portions
 
     result = _mutate_group(token, mutate)
     if result is None:
