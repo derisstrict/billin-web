@@ -14,6 +14,9 @@
     <div id="connectionStatus" class="hidden fixed top-0 left-0 right-0 z-50 bg-amber-500 text-white text-xs text-center py-1">
         Koneksi terputus, mencoba menyambung ulang...
     </div>
+    <div id="sessionClosedBanner" class="hidden" style="background:#059669;color:#fff;font-size:13px;text-align:center;padding:10px 16px;font-weight:500;position:sticky;top:0;z-index:60">
+        Sesi split bill telah dihentikan dan disimpan oleh host. Perubahan sudah dikunci.
+    </div>
 
     <div class="flex bg-white p-1 items-center p-4">
         <img src="{{url_for('static', filename='img/billin_logo.png')}}" alt="billin_logo" width="50">
@@ -166,11 +169,14 @@
     let lastRevision = group ? group.revision : -1;
     let saving = false;
     let toastTimer = null;
+    let pollTimer = null;
+    let wasClosed = group?.status === 'closed';
 
     const itemsList = document.getElementById('itemsList');
     const membersChips = document.getElementById('membersChips');
     const friendsList = document.getElementById('friendsList');
     const connectionStatus = document.getElementById('connectionStatus');
+    const sessionClosedBanner = document.getElementById('sessionClosedBanner');
     const toast = document.getElementById('toast');
     const portionsModal = document.getElementById('portionsModal');
     const portionsRows = document.getElementById('portionsRows');
@@ -202,6 +208,10 @@
         if (element) {
             element.textContent = value;
         }
+    }
+
+    function isClosed() {
+        return group?.status === 'closed';
     }
 
     function colorFor(member) {
@@ -391,7 +401,8 @@
             const borderColor = assigned ? '#2196F3' : '#EAEAEA';
             const customPortions = Object.keys(activePortionsFor(index)).length > 0;
             const totalUnits = totalUnitsFor(index);
-            const canEditPortions = count >= 2 && qty > count;
+            const canEditPortions = !isClosed() && count >= 2 && qty > count;
+            const cursorClass = isClosed() ? 'cursor-default' : 'cursor-pointer';
             const priceLabel = count <= 0
                 ? ''
                 : customPortions
@@ -399,7 +410,7 @@
                     : rupiah((Number(item.total) || 0) / count) + '/orang';
 
             return `
-                <div class="flex flex-col bg-white p-4 rounded-2xl gap-2 border-2 w-full cursor-pointer" style="border-color: ${borderColor}" data-item-index="${index}">
+                <div class="flex flex-col bg-white p-4 rounded-2xl gap-2 border-2 w-full ${cursorClass}" style="border-color: ${borderColor}" data-item-index="${index}">
                     ${showHeader ? `
                         <div class="flex items-center">
                             <span class="material-symbols-outlined text-lg mr-1" style="color: ${headerColor}">${headerIcon}</span>
@@ -437,18 +448,20 @@
             `;
         }).join('');
 
-        itemsList.querySelectorAll('[data-item-index]').forEach(element => {
-            element.addEventListener('click', () => {
-                toggleAssignment(Number(element.dataset.itemIndex));
+        if (!isClosed()) {
+            itemsList.querySelectorAll('[data-item-index]').forEach(element => {
+                element.addEventListener('click', () => {
+                    toggleAssignment(Number(element.dataset.itemIndex));
+                });
             });
-        });
 
-        itemsList.querySelectorAll('[data-portions-index]').forEach(element => {
-            element.addEventListener('click', event => {
-                event.stopPropagation();
-                openPortions(Number(element.dataset.portionsIndex));
+            itemsList.querySelectorAll('[data-portions-index]').forEach(element => {
+                element.addEventListener('click', event => {
+                    event.stopPropagation();
+                    openPortions(Number(element.dataset.portionsIndex));
+                });
             });
-        });
+        }
     }
 
     function renderResult() {
@@ -499,6 +512,17 @@
         }
 
         localStorage.setItem('billin.memberName', me.name);
+        const closed = isClosed();
+        sessionClosedBanner.classList.toggle('hidden', !closed);
+        if (closed) {
+            if (portionsIndex !== null) {
+                closePortions();
+            }
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+        }
         renderReceipt();
         renderMembers();
         renderItems();
@@ -523,6 +547,10 @@
 
     async function toggleAssignment(index) {
         if (!group || !memberId || saving) {
+            return;
+        }
+        if (isClosed()) {
+            showToast('Sesi split bill telah dihentikan dan disimpan oleh host.');
             return;
         }
 
@@ -875,6 +903,11 @@
             if (next.revision !== lastRevision) {
                 group = next;
                 lastRevision = next.revision;
+                const nowClosed = isClosed();
+                if (nowClosed && !wasClosed) {
+                    wasClosed = true;
+                    showToast('Sesi split bill telah dihentikan dan disimpan oleh host.');
+                }
                 renderAll();
             }
         } catch (_) {
@@ -900,17 +933,19 @@
         window.location.replace('/join/' + encodeURIComponent(TOKEN));
     } else {
         renderAll();
-        loadGroup();
-        setInterval(() => {
-            if (document.visibilityState === 'visible') {
-                loadGroup();
-            }
-        }, POLL_INTERVAL);
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible') {
-                loadGroup();
-            }
-        });
+        if (!isClosed()) {
+            loadGroup();
+            pollTimer = setInterval(() => {
+                if (document.visibilityState === 'visible') {
+                    loadGroup();
+                }
+            }, POLL_INTERVAL);
+            document.addEventListener('visibilitychange', () => {
+                if (!isClosed() && document.visibilityState === 'visible') {
+                    loadGroup();
+                }
+            });
+        }
     }
 </script>
 </html>

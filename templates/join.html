@@ -235,16 +235,28 @@
         const existing = existingMemberId
             ? members.find(member => member.id === existingMemberId)
             : null;
+        const closed = group.status === 'closed';
 
         if (existing) {
             nameInput.value = existing.name;
             nameInput.disabled = true;
-            btnJoin.textContent = 'Lanjut ke Tagihan';
-            joinHint.textContent = 'Kamu sudah bergabung sebagai ' + existing.name + '.';
+            btnJoin.disabled = false;
+            btnJoin.textContent = closed ? 'Lihat Ringkasan' : 'Lanjut ke Tagihan';
+            joinHint.textContent = closed
+                ? 'Sesi telah dihentikan oleh host. Kamu dapat melihat ringkasan sebagai ' + existing.name + '.'
+                : 'Kamu sudah bergabung sebagai ' + existing.name + '.';
+            joinHint.classList.remove('hidden');
+        } else if (closed) {
+            existingMemberId = null;
+            nameInput.disabled = true;
+            btnJoin.disabled = true;
+            btnJoin.textContent = 'Sesi Berakhir';
+            joinHint.textContent = 'Sesi split bill ini telah dihentikan dan disimpan oleh host.';
             joinHint.classList.remove('hidden');
         } else {
             existingMemberId = null;
             nameInput.disabled = false;
+            btnJoin.disabled = false;
             btnJoin.textContent = 'Bergabung';
             joinHint.classList.add('hidden');
         }

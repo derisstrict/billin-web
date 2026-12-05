@@ -181,6 +181,7 @@ def _join_url(token: str) -> str:
 
 def _group_payload(data: dict) -> dict:
     group = json.loads(json.dumps(data, ensure_ascii=False))
+    group.setdefault("status", "active")
     _prune_portions(group)
     group["join_url"] = _join_url(data["token"])
     return group
@@ -324,6 +325,14 @@ def _find_member(data: dict, member_id: str) -> dict | None:
     )
 
 
+def _ensure_active(data: dict) -> None:
+    if data.get("status") == "closed":
+        raise ApiError(
+            409,
+            "Sesi split bill telah dihentikan dan disimpan oleh host.",
+        )
+
+
 def _next_color_index(members: list[dict]) -> int:
     used = {int(member.get("color_index", 0)) for member in members}
     for index in range(len(MEMBER_COLORS)):
@@ -395,6 +404,8 @@ def create_group():
         candidate = {
             "token": token,
             "revision": 1,
+            "status": "active",
+            "closed_at": None,
             "created_at": now,
             "updated_at": now,
             "receipt": receipt,
@@ -449,6 +460,7 @@ def add_member(token: str):
     name = _clean_name(payload.get("name"))
 
     def mutate(data: dict) -> dict:
+        _ensure_active(data)
         member = _new_member(
             name,
             "member",
@@ -471,6 +483,7 @@ def add_member(token: str):
 @app.route("/api/groups/<token>/members/<member_id>", methods=["DELETE"])
 def remove_member(token: str, member_id: str):
     def mutate(data: dict) -> None:
+        _ensure_active(data)
         member = _find_member(data, member_id)
         if member is None:
             raise ApiError(404, "Anggota tidak ditemukan.")
@@ -523,6 +536,7 @@ def update_assignments(token: str, member_id: str):
             raise ApiError(400, "Daftar item yang dipilih tidak valid.")
 
     def mutate(data: dict) -> None:
+        _ensure_active(data)
         member = _find_member(data, member_id)
         if member is None:
             raise ApiError(404, "Anggota tidak ditemukan.")
@@ -579,6 +593,7 @@ def update_portions(token: str, index: int):
         raise ApiError(400, "Porsi tidak valid.")
 
     def mutate(data: dict) -> None:
+        _ensure_active(data)
         items = data.get("receipt", {}).get("items", [])
         if index < 0 or index >= len(items):
             raise ApiError(400, "Item tidak ditemukan.")
@@ -635,6 +650,7 @@ def update_receipt(token: str):
     raw_receipt = payload.get("receipt")
 
     def mutate(data: dict) -> None:
+        _ensure_active(data)
         member = _find_member(data, member_id) if member_id else None
         if member is None or member.get("role") != "host":
             raise ApiError(403, "Hanya host yang dapat mengubah struk.")
@@ -681,6 +697,29 @@ def update_receipt(token: str):
         data["receipt"] = receipt
         data["assignments"] = new_assignments
         data["portions"] = new_portions
+
+    result = _mutate_group(token, mutate)
+    if result is None:
+        raise ApiError(404, "Tagihan tidak ditemukan.")
+
+    data, _ = result
+    return jsonify({"group": _group_payload(data)})
+
+
+@app.route("/api/groups/<token>/close", methods=["POST"])
+def close_group(token: str):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
+    member_id = str(payload.get("member_id") or "").strip()
+
+    def mutate(data: dict) -> None:
+        member = _find_member(data, member_id) if member_id else None
+        if member is None or member.get("role") != "host":
+            raise ApiError(403, "Hanya host yang dapat menghentikan sesi.")
+        if data.get("status") != "closed":
+            data["status"] = "closed"
+            data["closed_at"] = _now()
 
     result = _mutate_group(token, mutate)
     if result is None:
