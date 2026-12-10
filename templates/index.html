@@ -401,7 +401,7 @@
             const borderColor = assigned ? '#2196F3' : '#EAEAEA';
             const customPortions = Object.keys(activePortionsFor(index)).length > 0;
             const totalUnits = totalUnitsFor(index);
-            const canEditPortions = !isClosed() && count >= 2 && qty > count;
+            const canEditPortions = !isClosed() && count >= 2;
             const cursorClass = isClosed() ? 'cursor-default' : 'cursor-pointer';
             const priceLabel = count <= 0
                 ? ''
