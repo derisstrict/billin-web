@@ -196,6 +196,17 @@ def _clean_name(value) -> str:
     return name
 
 
+def _clean_avatar_url(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    url = value.strip()
+    if not url or len(url) > 2048:
+        return None
+    if url.startswith("http://") or url.startswith("https://"):
+        return url
+    return None
+
+
 def _to_number(value, default=0):
     try:
         number = float(value)
@@ -341,13 +352,21 @@ def _next_color_index(members: list[dict]) -> int:
     return len(members) % len(MEMBER_COLORS)
 
 
-def _new_member(name: str, role: str, color_index: int) -> dict:
-    return {
+def _new_member(
+    name: str,
+    role: str,
+    color_index: int,
+    avatar_url: str | None = None,
+) -> dict:
+    member = {
         "id": f"m_{secrets.token_hex(5)}",
         "name": name,
         "role": role,
         "color_index": color_index,
     }
+    if avatar_url:
+        member["avatar_url"] = avatar_url
+    return member
 
 
 @app.errorhandler(ApiError)
@@ -395,12 +414,13 @@ def create_group():
     payload = request.get_json(silent=True) or {}
     receipt = _normalize_receipt(payload.get("receipt"))
     host_name = _clean_name(payload.get("host_name") or "Host")
+    host_avatar_url = _clean_avatar_url(payload.get("host_avatar_url"))
 
     group = None
     for _ in range(12):
         token = secrets.token_urlsafe(6)
         now = _now()
-        host = _new_member(host_name, "host", 0)
+        host = _new_member(host_name, "host", 0, avatar_url=host_avatar_url)
         candidate = {
             "token": token,
             "revision": 1,
@@ -458,6 +478,7 @@ def get_group(token: str):
 def add_member(token: str):
     payload = request.get_json(silent=True) or {}
     name = _clean_name(payload.get("name"))
+    avatar_url = _clean_avatar_url(payload.get("avatar_url"))
 
     def mutate(data: dict) -> dict:
         _ensure_active(data)
@@ -465,6 +486,7 @@ def add_member(token: str):
             name,
             "member",
             _next_color_index(data.get("members", [])),
+            avatar_url=avatar_url,
         )
         data.setdefault("members", []).append(member)
         return member

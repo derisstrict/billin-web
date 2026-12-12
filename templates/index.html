@@ -326,16 +326,36 @@
         return { subtotal, tax, service, discount, total, itemCount };
     }
 
+    function memberAvatar(member, color, iconClass = 'text-lg', sizePx = 26) {
+        const avatarUrl = typeof member?.avatar_url === 'string' ? member.avatar_url.trim() : '';
+        if (!avatarUrl) {
+            return `
+                <div class="flex items-center p-1 rounded-full" style="background-color: ${color}1A">
+                    <span class="material-symbols-outlined ${iconClass}" style="color: ${color}">person</span>
+                </div>
+            `;
+        }
+        return `
+            <div class="flex items-center justify-center rounded-full shrink-0" style="width: ${sizePx}px; height: ${sizePx}px; background-color: ${color}1A; overflow: hidden;">
+                <img src="${esc(avatarUrl)}" alt="${esc(member.name || '')}" class="rounded-full" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline-flex';">
+                <span class="material-symbols-outlined ${iconClass}" style="color: ${color}; display: none;">person</span>
+            </div>
+        `;
+    }
+
     function memberChip(member, showYou, units = null) {
         const color = colorFor(member);
         const you = showYou && member.id === memberId ? ' (Kamu)' : '';
-        const unitLabel = units === null ? `<span class="material-symbols-outlined text-lg" style="color: ${color}">person</span>` : `
-            <p class="text-xs font-semibold" style="color: ${color}">&times;${formatUnits(units)}</p>`;
+        const leading = units === null
+            ? memberAvatar(member, color, 'text-lg', 26)
+            : `
+                <div class="flex items-center p-1 rounded-full" style="background-color: ${color}1A">
+                    <p class="text-xs font-semibold" style="color: ${color}">&times;${formatUnits(units)}</p>
+                </div>
+            `;
         return `
             <div class="flex items-center border-1 w-fit rounded-2xl px-2 py-1 bg-white" style="border-color: ${color}4D">
-                <div class="flex items-center p-1 rounded-full" style="background-color: ${color}1A">
-                    ${unitLabel}
-                </div>
+                ${leading}
                 <p class="ml-2 text-xs" style="color: ${color}">${esc(member.name)}${you}</p>
             </div>
         `;
@@ -489,9 +509,7 @@
             const color = colorFor(member);
             return `
                 <div class="flex items-center border-1 rounded-2xl px-2 py-1" style="border-color: ${color}4D">
-                    <div class="flex items-center p-1 rounded-full" style="background-color: ${color}1A">
-                        <span class="material-symbols-outlined text-lg" style="color: ${color}">person</span>
-                    </div>
+                    ${memberAvatar(member, color, 'text-lg', 26)}
                     <p class="ml-2 text-xs" style="color: ${color}">${esc(member.name)}</p>
                     <p class="ml-auto text-sm" style="color: ${color}">${rupiah(friendShare.total)}*</p>
                 </div>
@@ -775,9 +793,7 @@
 
             return `
                 <div class="flex items-center gap-2">
-                    <div class="flex items-center p-1 rounded-full" style="background-color: ${color}1A">
-                        <span class="material-symbols-outlined text-base" style="color: ${color}">person</span>
-                    </div>
+                    ${memberAvatar(member, color, 'text-base', 24)}
                     <div class="flex flex-col flex-1">
                         <p class="text-xs" style="color: ${color}">${esc(member.name)}</p>
                         <p class="text-xs text-tgray" data-portion-share="${member.id}">${share}</p>

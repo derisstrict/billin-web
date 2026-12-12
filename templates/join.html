@@ -158,6 +158,16 @@
         }
     }
 
+    function esc(value) {
+        return String(value ?? '').replace(/[&<>"']/g, character => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        }[character]));
+    }
+
     function renderMembers(members) {
         const box = document.getElementById('memberAvatars');
         box.innerHTML = '';
@@ -165,14 +175,22 @@
         const circle = 'flex items-center justify-center w-8 h-8 rounded-full bg-gray-200 border-2 border-white overflow-hidden';
 
         members.slice(0, 2).forEach(member => {
+            const avatarUrl = typeof member?.avatar_url === 'string' ? member.avatar_url.trim() : '';
             const el = document.createElement('div');
             el.className = circle;
             el.title = member.name;
-
-            const icon = document.createElement('span');
-            icon.className = 'material-symbols-outlined text-gray-400 text-lg';
-            icon.textContent = 'person';
-            el.appendChild(icon);
+            if (!avatarUrl) {
+                const icon = document.createElement('span');
+                icon.className = 'material-symbols-outlined text-gray-400 text-lg';
+                icon.textContent = 'person';
+                el.appendChild(icon);
+            } else {
+                const img = document.createElement('img');
+                img.src = esc(avatarUrl)
+                img.alt = esc(member.name || '')
+                img.className = 'rounded-full'
+                el.appendChild(img); 
+            };
             box.appendChild(el);
         });
 
